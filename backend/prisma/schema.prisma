@@ -1,0 +1,607 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+enum UserRole {
+  ADMIN
+  CA
+  ACCOUNTANT
+  CLIENT
+
+  @@map("user_role")
+}
+
+enum AssignmentRole {
+  CA
+  ACCOUNTANT
+
+  @@map("assignment_role")
+}
+
+enum DocumentStatus {
+  UPLOADED
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+  ARCHIVED
+
+  @@map("document_status")
+}
+
+enum TransactionType {
+  INCOME
+  EXPENSE
+  TRANSFER
+  ADJUSTMENT
+
+  @@map("transaction_type")
+}
+
+enum TransactionStatus {
+  DRAFT
+  POSTED
+  VOID
+
+  @@map("transaction_status")
+}
+
+enum BankTransactionType {
+  DEBIT
+  CREDIT
+
+  @@map("bank_transaction_type")
+}
+
+enum ReconciliationStatus {
+  IN_PROGRESS
+  COMPLETED
+  REVIEW_REQUIRED
+
+  @@map("reconciliation_status")
+}
+
+enum ReconciliationMatchStatus {
+  MATCHED
+  PARTIALLY_MATCHED
+  UNMATCHED
+  DISPUTED
+
+  @@map("reconciliation_match_status")
+}
+
+enum TaxType {
+  GST
+  INCOME_TAX
+  TDS
+  OTHER
+
+  @@map("tax_type")
+}
+
+enum TaxRecordStatus {
+  DRAFT
+  CALCULATED
+  FILED
+  AMENDED
+
+  @@map("tax_record_status")
+}
+
+enum FinancialReportType {
+  PROFIT_AND_LOSS
+  BALANCE_SHEET
+  CASH_FLOW
+  TRIAL_BALANCE
+  GENERAL_LEDGER
+
+  @@map("financial_report_type")
+}
+
+enum FinancialReportStatus {
+  GENERATING
+  GENERATED
+  FAILED
+
+  @@map("financial_report_status")
+}
+
+enum FilingType {
+  GSTR1
+  GSTR3B
+  INCOME_TAX_RETURN
+  TDS_RETURN
+  OTHER
+
+  @@map("filing_type")
+}
+
+enum FilingStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+  SUBMITTED
+  ACKNOWLEDGED
+  FAILED
+
+  @@map("filing_status")
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+
+  @@map("approval_status")
+}
+
+model User {
+  userId       Int      @id @default(autoincrement()) @map("user_id")
+  name         String   @db.VarChar(100)
+  email        String   @unique @db.VarChar(191)
+  passwordHash String   @map("password_hash") @db.VarChar(255)
+  role         UserRole
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  // Optional client login profile
+  clientProfile Client?
+
+  // Client assignments
+  clientAssignments  ClientAssignment[] @relation("AssignedToClient")
+  assignmentsCreated ClientAssignment[] @relation("AssignmentCreatedBy")
+
+  documentsUploaded        Document[]        @relation("DocumentUploadedBy")
+  documentVersionsUploaded DocumentVersion[] @relation("DocumentVersionUploadedBy")
+
+  transactionsCreated       Transaction[]     @relation("TransactionCreatedBy")
+  bankTransactionsImported  BankTransaction[] @relation("BankTransactionImportedBy")
+  reconciliationsCreated    Reconciliation[]  @relation("ReconciliationCreatedBy")
+  taxRecordsCreated         TaxRecord[]       @relation("TaxRecordCreatedBy")
+  financialReportsGenerated FinancialReport[] @relation("FinancialReportGeneratedBy")
+  filingsCreated            Filing[]          @relation("FilingCreatedBy")
+
+  approvalsRequested Approval[] @relation("ApprovalRequestedBy")
+  approvalsReviewed  Approval[] @relation("ApprovalReviewedBy")
+  auditLogs          AuditLog[]
+
+  @@map("USERS")
+}
+
+model Client {
+  clientId   Int      @id @default(autoincrement()) @map("client_id")
+  userId     Int?     @unique @map("user_id")
+  clientName String   @map("client_name") @db.VarChar(191)
+  pan        String?  @unique @db.VarChar(10)
+  gstin      String?  @unique @db.VarChar(15)
+  contact    String?  @db.VarChar(20)
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  assignments      ClientAssignment[]
+  documents        Document[]
+  transactions     Transaction[]
+  bankAccounts     BankAccount[]
+  reconciliations  Reconciliation[]
+  taxRecords       TaxRecord[]
+  financialReports FinancialReport[]
+  filings          Filing[]
+  // Optional login account
+  user             User?              @relation(fields: [userId], references: [userId], onDelete: SetNull, onUpdate: Cascade)
+
+  @@map("CLIENTS")
+}
+
+model ClientAssignment {
+  assignmentId Int @id @default(autoincrement()) @map("assignment_id")
+
+  clientId   Int @map("client_id")
+  userId     Int @map("user_id")
+  assignedBy Int @map("assigned_by")
+
+  assignmentRole AssignmentRole @map("assignment_role")
+
+  isPrimary Boolean @default(false) @map("is_primary")
+  isActive  Boolean @default(true) @map("is_active")
+
+  assignedAt DateTime  @default(now()) @map("assigned_at")
+  endedAt    DateTime? @map("ended_at")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Client being assigned
+  client Client @relation(fields: [clientId], references: [clientId], onDelete: Restrict, onUpdate: Cascade)
+
+  // CA or accountant receiving the assignment
+  assignedUser User @relation("AssignedToClient", fields: [userId], references: [userId], onDelete: Restrict, onUpdate: Cascade)
+
+  // Admin who created the assignment
+  assignedByUser User @relation("AssignmentCreatedBy", fields: [assignedBy], references: [userId], onDelete: Restrict, onUpdate: Cascade)
+
+  @@index([clientId, isActive])
+  @@index([userId, isActive])
+  @@index([assignedBy])
+  @@map("CLIENT_ASSIGNMENTS")
+}
+
+model Document {
+  documentId Int @id @default(autoincrement()) @map("document_id")
+
+  clientId   Int @map("client_id")
+  uploadedBy Int @map("uploaded_by")
+
+  documentName String @map("document_name") @db.VarChar(191)
+  documentType String @map("document_type") @db.VarChar(100)
+
+  description String? @db.Text
+
+  status DocumentStatus @default(UPLOADED)
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Client who owns this document
+  client Client @relation(fields: [clientId], references: [clientId], onDelete: Restrict, onUpdate: Cascade)
+
+  // User who initially uploaded the document
+  uploader User @relation("DocumentUploadedBy", fields: [uploadedBy], references: [userId], onDelete: Restrict, onUpdate: Cascade)
+
+  // Version history
+  versions DocumentVersion[]
+
+  @@index([clientId, status])
+  @@index([uploadedBy])
+  @@map("DOCUMENTS")
+}
+
+model DocumentVersion {
+  versionId Int @id @default(autoincrement()) @map("version_id")
+
+  documentId Int @map("document_id")
+  uploadedBy Int @map("uploaded_by")
+
+  versionNumber Int @map("version_number")
+
+  storageKey String @unique @map("storage_key") @db.VarChar(500)
+  mimeType   String @map("mime_type") @db.VarChar(100)
+  fileSize   BigInt @map("file_size")
+
+  changeNote String? @map("change_note") @db.Text
+
+  uploadedAt DateTime @default(now()) @map("uploaded_at")
+
+  // Parent document
+  document Document @relation(fields: [documentId], references: [documentId], onDelete: Restrict, onUpdate: Cascade)
+
+  // User who uploaded this version
+  uploader User @relation("DocumentVersionUploadedBy", fields: [uploadedBy], references: [userId], onDelete: Restrict, onUpdate: Cascade)
+
+  @@unique([documentId, versionNumber])
+  @@index([uploadedBy])
+  @@map("DOCUMENT_VERSIONS")
+}
+
+model Transaction {
+  transactionId Int @id @default(autoincrement()) @map("transaction_id")
+
+  clientId  Int @map("client_id")
+  createdBy Int @map("created_by")
+
+  transactionType TransactionType   @map("transaction_type")
+  status          TransactionStatus @default(DRAFT)
+
+  referenceNumber String? @map("reference_number") @db.VarChar(100)
+  description     String  @db.Text
+  category        String? @db.VarChar(100)
+
+  amount    Decimal @db.Decimal(15, 2)
+  taxAmount Decimal @default(0) @map("tax_amount") @db.Decimal(15, 2)
+  currency  String  @default("INR") @db.Char(3)
+
+  transactionDate DateTime @map("transaction_date")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // Client associated with the transaction
+  client Client @relation(fields: [clientId], references: [clientId], onDelete: Restrict, onUpdate: Cascade)
+
+  // User who recorded the transaction
+  creator               User                  @relation("TransactionCreatedBy", fields: [createdBy], references: [userId], onDelete: Restrict, onUpdate: Cascade)
+  reconciliationMatches ReconciliationMatch[]
+  taxRecords            TaxRecord[]
+
+  @@index([clientId, transactionDate])
+  @@index([clientId, status])
+  @@index([createdBy])
+  @@index([transactionType])
+  @@map("TRANSACTIONS")
+}
+
+model BankAccount {
+  bankAccountId Int @id @default(autoincrement()) @map("bank_account_id")
+
+  clientId Int @map("client_id")
+
+  bankName               String @map("bank_name") @db.VarChar(150)
+  accountHolderName      String @map("account_holder_name") @db.VarChar(191)
+  accountNumberEncrypted String @map("account_number_encrypted") @db.VarChar(500)
+
+  ifscCode   String? @map("ifsc_code") @db.VarChar(11)
+  branchName String? @map("branch_name") @db.VarChar(150)
+
+  accountType String? @map("account_type") @db.VarChar(50)
+  currency    String  @default("INR") @db.Char(3)
+
+  isActive Boolean @default(true) @map("is_active")
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  client Client @relation(fields: [clientId], references: [clientId], onDelete: Restrict, onUpdate: Cascade)
+
+  transactions    BankTransaction[]
+  reconciliations Reconciliation[]
+
+  @@index([clientId, isActive])
+  @@map("BANK_ACCOUNTS")
+}
+
+model BankTransaction {
+  bankTransactionId Int @id @default(autoincrement()) @map("bank_transaction_id")
+
+  bankAccountId Int  @map("bank_account_id")
+  importedBy    Int? @map("imported_by")
+
+  bankReference String? @map("bank_reference") @db.VarChar(191)
+  description   String  @db.Text
+
+  transactionType BankTransactionType @map("transaction_type")
+
+  amount                  Decimal  @db.Decimal(15, 2)
+  balanceAfterTransaction Decimal? @map("balance_after_transaction") @db.Decimal(15, 2)
+
+  transactionDate DateTime @map("transaction_date")
+  importedAt      DateTime @default(now()) @map("imported_at")
+
+  bankAccount BankAccount @relation(fields: [bankAccountId], references: [bankAccountId], onDelete: Restrict, onUpdate: Cascade)
+
+  importer              User?                 @relation("BankTransactionImportedBy", fields: [importedBy], references: [userId], onDelete: SetNull, onUpdate: Cascade)
+  reconciliationMatches ReconciliationMatch[]
+
+  @@unique([bankAccountId, bankReference])
+  @@index([bankAccountId, transactionDate])
+  @@index([importedBy])
+  @@map("BANK_TRANSACTIONS")
+}
+
+model Reconciliation {
+  reconciliationId Int @id @default(autoincrement()) @map("reconciliation_id")
+  clientId         Int @map("client_id")
+  bankAccountId    Int @map("bank_account_id")
+  createdBy        Int @map("created_by")
+
+  periodStart DateTime @map("period_start") @db.Date
+  periodEnd   DateTime @map("period_end") @db.Date
+
+  openingBalance Decimal @map("opening_balance") @db.Decimal(15, 2)
+  closingBalance Decimal @map("closing_balance") @db.Decimal(15, 2)
+
+  status ReconciliationStatus @default(IN_PROGRESS)
+  notes  String?              @db.Text
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  client      Client      @relation(fields: [clientId], references: [clientId], onDelete: Restrict, onUpdate: Cascade)
+  bankAccount BankAccount @relation(fields: [bankAccountId], references: [bankAccountId], onDelete: Restrict, onUpdate: Cascade)
+  creator     User        @relation("ReconciliationCreatedBy", fields: [createdBy], references: [userId], onDelete: Restrict, onUpdate: Cascade)
+
+  matches ReconciliationMatch[]
+
+  @@index([clientId, periodStart, periodEnd])
+  @@index([bankAccountId, status])
+  @@index([createdBy])
+  @@map("RECONCILIATIONS")
+}
+
+model ReconciliationMatch {
+  matchId Int @id @default(autoincrement()) @map("match_id")
+
+  reconciliationId  Int  @map("reconciliation_id")
+  bankTransactionId Int  @map("bank_transaction_id")
+  transactionId     Int? @map("transaction_id")
+
+  matchedAmount Decimal                   @map("matched_amount") @db.Decimal(15, 2)
+  status        ReconciliationMatchStatus @default(MATCHED)
+  notes         String?                   @db.Text
+  matchedAt     DateTime                  @default(now()) @map("matched_at")
+
+  reconciliation  Reconciliation  @relation(fields: [reconciliationId], references: [reconciliationId], onDelete: Restrict, onUpdate: Cascade)
+  bankTransaction BankTransaction @relation(fields: [bankTransactionId], references: [bankTransactionId], onDelete: Restrict, onUpdate: Cascade)
+  transaction     Transaction?    @relation(fields: [transactionId], references: [transactionId], onDelete: Restrict, onUpdate: Cascade)
+
+  @@unique([reconciliationId, bankTransactionId, transactionId])
+  @@index([bankTransactionId])
+  @@index([transactionId])
+  @@index([reconciliationId, status])
+  @@map("RECONCILIATION_MATCHES")
+}
+
+model TaxRecord {
+  taxRecordId Int @id @default(autoincrement()) @map("tax_record_id")
+
+  clientId      Int  @map("client_id")
+  transactionId Int? @map("transaction_id")
+  createdBy     Int  @map("created_by")
+
+  taxType TaxType         @map("tax_type")
+  status  TaxRecordStatus @default(DRAFT)
+
+  taxPeriodStart DateTime @map("tax_period_start") @db.Date
+  taxPeriodEnd   DateTime @map("tax_period_end") @db.Date
+
+  taxableAmount Decimal @map("taxable_amount") @db.Decimal(15, 2)
+
+  cgstAmount Decimal @default(0) @map("cgst_amount") @db.Decimal(15, 2)
+  sgstAmount Decimal @default(0) @map("sgst_amount") @db.Decimal(15, 2)
+  igstAmount Decimal @default(0) @map("igst_amount") @db.Decimal(15, 2)
+
+  totalTaxAmount Decimal @map("total_tax_amount") @db.Decimal(15, 2)
+
+  taxRate Decimal? @map("tax_rate") @db.Decimal(5, 2)
+
+  referenceNumber String? @map("reference_number") @db.VarChar(100)
+
+  notes String? @db.Text
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  client      Client       @relation(fields: [clientId], references: [clientId], onDelete: Restrict, onUpdate: Cascade)
+  transaction Transaction? @relation(fields: [transactionId], references: [transactionId], onDelete: SetNull, onUpdate: Cascade)
+  creator     User         @relation("TaxRecordCreatedBy", fields: [createdBy], references: [userId], onDelete: Restrict, onUpdate: Cascade)
+
+  @@index([clientId, taxType, taxPeriodStart, taxPeriodEnd])
+  @@index([transactionId])
+  @@index([createdBy])
+  @@index([status])
+  @@map("TAX_RECORDS")
+}
+
+model FinancialReport {
+  reportId Int @id @default(autoincrement()) @map("report_id")
+
+  clientId    Int @map("client_id")
+  generatedBy Int @map("generated_by")
+
+  reportType FinancialReportType   @map("report_type")
+  status     FinancialReportStatus @default(GENERATING)
+
+  periodStart DateTime @map("period_start") @db.Date
+  periodEnd   DateTime @map("period_end") @db.Date
+
+  storageKey String? @map("storage_key") @db.VarChar(500)
+
+  fileFormat    String? @map("file_format") @db.VarChar(20)
+  failureReason String? @map("failure_reason") @db.Text
+
+  generatedAt DateTime? @map("generated_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  client Client @relation(fields: [clientId], references: [clientId], onDelete: Restrict, onUpdate: Cascade)
+
+  generator User @relation("FinancialReportGeneratedBy", fields: [generatedBy], references: [userId], onDelete: Restrict, onUpdate: Cascade)
+
+  @@index([clientId, reportType, periodStart, periodEnd])
+  @@index([generatedBy])
+  @@index([status])
+  @@map("FINANCIAL_REPORTS")
+}
+
+model Filing {
+  filingId Int @id @default(autoincrement()) @map("filing_id")
+
+  clientId  Int @map("client_id")
+  createdBy Int @map("created_by")
+
+  filingType FilingType   @map("filing_type")
+  status     FilingStatus @default(DRAFT)
+
+  periodStart DateTime @map("period_start") @db.Date
+  periodEnd   DateTime @map("period_end") @db.Date
+
+  dueDate DateTime? @map("due_date") @db.Date
+
+  acknowledgementNumber String? @map("acknowledgement_number") @db.VarChar(191)
+
+  submittedAt    DateTime? @map("submitted_at")
+  acknowledgedAt DateTime? @map("acknowledged_at")
+
+  storageKey String? @map("storage_key") @db.VarChar(500)
+
+  remarks String? @db.Text
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  client Client @relation(fields: [clientId], references: [clientId], onDelete: Restrict, onUpdate: Cascade)
+
+  creator User @relation("FilingCreatedBy", fields: [createdBy], references: [userId], onDelete: Restrict, onUpdate: Cascade)
+
+  approvals Approval[]
+
+  @@index([clientId, filingType, periodStart, periodEnd])
+  @@index([createdBy])
+  @@index([status, dueDate])
+  @@map("FILINGS")
+}
+
+model Approval {
+  approvalId Int @id @default(autoincrement()) @map("approval_id")
+
+  filingId Int @map("filing_id")
+
+  requestedBy Int  @map("requested_by")
+  reviewedBy  Int? @map("reviewed_by")
+
+  status ApprovalStatus @default(PENDING)
+
+  requestComments String? @map("request_comments") @db.Text
+  reviewComments  String? @map("review_comments") @db.Text
+
+  requestedAt DateTime  @default(now()) @map("requested_at")
+  reviewedAt  DateTime? @map("reviewed_at")
+
+  filing Filing @relation(fields: [filingId], references: [filingId], onDelete: Restrict, onUpdate: Cascade)
+
+  requester User @relation("ApprovalRequestedBy", fields: [requestedBy], references: [userId], onDelete: Restrict, onUpdate: Cascade)
+
+  reviewer User? @relation("ApprovalReviewedBy", fields: [reviewedBy], references: [userId], onDelete: Restrict, onUpdate: Cascade)
+
+  @@index([filingId, status])
+  @@index([requestedBy])
+  @@index([reviewedBy])
+  @@map("APPROVALS")
+}
+
+model AuditLog {
+  auditLogId Int @id @default(autoincrement()) @map("audit_log_id")
+
+  userId Int? @map("user_id")
+
+  action String @db.VarChar(100)
+
+  entityType String @map("entity_type") @db.VarChar(100)
+  entityId   String @map("entity_id") @db.VarChar(100)
+
+  oldValues Json? @map("old_values")
+  newValues Json? @map("new_values")
+
+  ipAddress String? @map("ip_address") @db.VarChar(45)
+  userAgent String? @map("user_agent") @db.VarChar(500)
+
+  createdAt DateTime @default(now()) @map("created_at")
+
+  // User who performed the action.
+  // Nullable for system-generated events.
+  user User? @relation(fields: [userId], references: [userId], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([entityType, entityId])
+  @@index([action, createdAt])
+  @@index([createdAt])
+  @@map("AUDIT_LOGS")
+}

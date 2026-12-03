@@ -1,0 +1,47 @@
+node_modules/
+# Keep environment variables out of version control
+.env
+.env.*
+!.env.example
+/src/generated/prisma
+# AI coding tools - local configuration
+.agents/
+.claude/
+.windsurf/
+src/generated/prisma/
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+uploads/
+storage/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ==========================================
+# EDITOR CONFIGURATION
+# ==========================================
+.vscode/
+.idea/
+
+# ==========================================
+# TEST AND COVERAGE OUTPUT
+# ==========================================
+coverage/
+.nyc_output/
+
+# ==========================================
+# TEMPORARY FILES
+# ==========================================
+tmp/
+temp/
+*.tmp
+*.bak
+
+# ==========================================
+# BUILD OUTPUT
+# ==========================================
+dist/
+build/

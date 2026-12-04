@@ -68,3 +68,178 @@ Established two documentation files in the project root:
 **Backend configuration foundation prepared.**
 
 External service connections, integration testing and application startup verification are pending. No new database migrations were performed as part of today's configuration work.
+
+---
+
+# Day 2 – Backend Modules & Shared Middleware
+
+**Date:** To be updated
+
+### 1. Objective
+
+Develop the initial backend business modules and prepare reusable middleware for authentication, authorization, request validation, error handling, file uploads and request logging.
+
+### 2. Work Completed
+
+#### A. Authentication Module
+
+**Location:** `backend/src/modules/authentication/`
+
+Prepared the following files:
+
+| File | Responsibility |
+|---|---|
+| `auth.validation.js` | Validates login credentials and refresh-token input |
+| `auth.service.js` | Handles user login, password verification and JWT generation |
+| `auth.controller.js` | Handles authentication HTTP requests and responses |
+| `auth.routes.js` | Defines authentication API routes |
+
+**Functionality prepared:**
+- Email and password-based login.
+- Email validation and normalization.
+- Password verification using bcryptjs.
+- JWT access-token generation using HS256.
+- User active-status verification.
+- Standardized login responses.
+
+#### B. Users Module
+
+**Location:** `backend/src/modules/users/`
+
+Prepared the following files:
+
+| File | Responsibility |
+|---|---|
+| `user.validation.js` | Validates user creation, updates, IDs and query parameters |
+| `user.service.js` | Implements user-management business logic |
+| `user.controller.js` | Handles user-management HTTP requests |
+| `user.routes.js` | Defines user-management API routes |
+
+**Functionality prepared:**
+- Create users.
+- Retrieve all users.
+- Retrieve individual users by ID.
+- Update user information.
+- Filter users by role and active status.
+- Pagination.
+- Password hashing using bcryptjs.
+- Duplicate email handling.
+- Exclusion of password hashes from API responses.
+- Administrator-only access to user-management endpoints.
+
+**Supported user roles:**
+- ADMIN
+- CA
+- ACCOUNTANT
+- CLIENT
+
+#### C. Clients Module
+
+**Location:** `backend/src/modules/clients/`
+
+Prepared the following files:
+
+| File | Responsibility |
+|---|---|
+| `client.validation.js` | Validates client creation, updates, IDs and query parameters |
+| `client.service.js` | Implements client-management business logic |
+| `client.controller.js` | Handles client-management HTTP requests |
+| `client.routes.js` | Defines client-management API routes |
+
+**Functionality prepared:**
+- Create client records.
+- Retrieve all clients.
+- Retrieve individual clients by ID.
+- Update client information.
+- Search clients by name, PAN and GSTIN.
+- Pagination.
+- PAN and GSTIN normalization.
+- Duplicate record handling.
+- Optional linking between client records and user accounts.
+
+**Client fields used:**
+- `clientId`
+- `userId`
+- `clientName`
+- `pan`
+- `gstin`
+- `contact`
+
+ADMIN and CA roles are currently permitted through route-level authorization. Client-assignment-based access restrictions remain pending.
+
+### 3. Shared Middleware Development
+
+**Location:** `backend/src/middleware/`
+
+Prepared all six middleware files.
+
+| File | Responsibility |
+|---|---|
+| `authenticate.js` | Verifies JWT tokens, retrieves the authenticated user and checks account status |
+| `authorize.js` | Implements role-based access control |
+| `validateRequest.js` | Validates request bodies, URL parameters and query parameters using Zod |
+| `errorHandler.js` | Centralizes application, validation and Prisma error handling |
+| `uploadMiddleware.js` | Handles document uploads using Multer with file-size and MIME-type restrictions |
+| `requestLogger.js` | Logs HTTP methods, request paths, response status codes and processing time |
+
+#### Middleware functionality prepared
+
+- JWT authentication using Bearer tokens.
+- Role-based authorization for ADMIN, CA, ACCOUNTANT and CLIENT.
+- Zod request validation and data transformation.
+- Centralized API error responses.
+- Prisma database error mapping.
+- File uploads using Multer memory storage.
+- Initial document upload restrictions:
+  - PDF
+  - JPEG
+  - PNG
+  - CSV
+  - XLSX
+- Maximum upload size of 10 MB.
+- HTTP request logging and response-time measurement.
+
+### 4. Dependencies Added
+
+Prepared Multer for file upload handling.
+
+- `multer` – Multipart/form-data file upload processing.
+
+Existing dependencies used by the modules include:
+- `bcryptjs`
+- `jsonwebtoken`
+- `zod`
+- `express`
+- Prisma ORM
+
+### 5. Architecture Decisions
+
+- Followed the existing modular monolith folder structure.
+- Separated controllers, services, validations and routes.
+- Kept authentication and authorization as separate middleware responsibilities.
+- Used Zod for centralized request validation.
+- Kept password hashes and sensitive authentication data out of API responses.
+- Used Multer memory storage as the initial file-upload approach.
+- Prepared shared middleware for reuse across business modules.
+- Maintained the existing Prisma model fields and database structure.
+
+### 6. Pending Tasks
+
+- Integrate authentication, users and clients routes into `app.js`.
+- Complete Express application and server startup configuration.
+- Verify middleware imports and execution order.
+- Implement and verify the global error-handling flow.
+- Test authentication and authorization using API requests.
+- Add client-assignment-based access restrictions.
+- Add file-signature verification for uploaded documents.
+- Integrate request logging with the configured logging system.
+- Perform API and database integration testing.
+- Continue development of the remaining business modules.
+
+### 7. Development Status
+
+**Initial Authentication, Users and Clients modules prepared.**
+
+**All six shared middleware files prepared.**
+
+The modules and middleware have not yet undergone complete integration or end-to-end testing. Application startup, API testing, and verification of external service connections remain pending.

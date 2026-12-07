@@ -1,5 +1,6 @@
 
 import { prisma } from "../../config/database.js";
+import { validateGSTIN , validateGSTStateCode } from "../../integrations/gst/gst.service.js";
 
 // Fields returned by transaction queries.
 const transactionSelect = {
@@ -15,6 +16,13 @@ const transactionSelect = {
   taxAmount: true,
   currency: true,
   transactionDate: true,
+
+  // GST fields
+  supplierGstin: true,
+  supplierStateCode: true,
+  placeOfSupplyStateCode: true,
+  supplyType: true,
+
   createdAt: true,
   updatedAt: true,
 };
@@ -27,13 +35,86 @@ const createServiceError = (message, statusCode) => {
 };
 
 // Convert Prisma Decimal values into strings.
-// This preserves monetary precision in API responses.
 const formatTransaction = (transaction) => ({
   ...transaction,
   amount: transaction.amount.toString(),
   taxAmount: transaction.taxAmount.toString(),
 });
 
+// Validate and derive GST transaction details.
+// supplyType is always calculated by the backend.
+const resolveGSTDetails = ({
+  supplierGstin,
+  supplierStateCode,
+  placeOfSupplyStateCode,
+}) => {
+  let normalizedGstin = supplierGstin ?? null;
+  let resolvedSupplierStateCode = supplierStateCode ?? null;
+  const resolvedPlaceOfSupplyStateCode =
+    placeOfSupplyStateCode ?? null;
+
+  if (normalizedGstin !== null) {
+    const result = validateGSTIN(normalizedGstin);
+
+    if (!result.valid) {
+      throw createServiceError(
+        result.message || "Invalid supplier GSTIN.",
+        400
+      );
+    }
+
+    normalizedGstin = result.gstin;
+
+    if (
+      resolvedSupplierStateCode !== null &&
+      resolvedSupplierStateCode !== result.stateCode
+    ) {
+      throw createServiceError(
+        "Supplier state code does not match supplier GSTIN.",
+        400
+      );
+    }
+
+    resolvedSupplierStateCode =
+      resolvedSupplierStateCode ?? result.stateCode;
+  }
+
+  for (const [field, value] of [
+    ["Supplier state code", resolvedSupplierStateCode],
+    ["Place of supply state code", resolvedPlaceOfSupplyStateCode],
+  ]) {
+    if (
+      value !== null &&
+      !validateGSTStateCode(value)
+    ) {
+      throw createServiceError(
+        `${field} is invalid.`,
+        400
+      );
+    }
+  }
+
+  let supplyType = null;
+
+  if (
+    resolvedSupplierStateCode &&
+    resolvedPlaceOfSupplyStateCode
+  ) {
+    supplyType =
+      resolvedSupplierStateCode ===
+      resolvedPlaceOfSupplyStateCode
+        ? "INTRA_STATE"
+        : "INTER_STATE";
+  }
+
+  return {
+    supplierGstin: normalizedGstin,
+    supplierStateCode: resolvedSupplierStateCode,
+    placeOfSupplyStateCode:
+      resolvedPlaceOfSupplyStateCode,
+    supplyType,
+  };
+};
 // 1. Create a new financial transaction.
 export const createTransaction = async ({
   clientId,
@@ -46,8 +127,17 @@ export const createTransaction = async ({
   taxAmount = 0,
   currency = "INR",
   transactionDate,
+  supplierGstin,
+  supplierStateCode,
+  placeOfSupplyStateCode,
 }) => {
   try {
+    const gstDetails = resolveGSTDetails({
+      supplierGstin,
+      supplierStateCode,
+      placeOfSupplyStateCode,
+    });
+
     const transaction = await prisma.transaction.create({
       data: {
         transactionType,
@@ -55,12 +145,15 @@ export const createTransaction = async ({
         description,
         category: category || null,
 
-        // Convert monetary values to decimal strings.
+        // Preserve monetary precision.
         amount: String(amount),
         taxAmount: String(taxAmount),
 
         currency,
         transactionDate,
+
+        // GST details
+        ...gstDetails,
 
         // Status defaults to DRAFT in the database.
         client: {
@@ -108,38 +201,21 @@ export const getTransactions = async ({
 }) => {
   const where = {
     ...(clientId !== undefined && { clientId }),
-
     ...(transactionType && { transactionType }),
-
     ...(status && { status }),
 
     ...(search && {
       OR: [
-        {
-          description: {
-            contains: search,
-          },
-        },
-        {
-          referenceNumber: {
-            contains: search,
-          },
-        },
-        {
-          category: {
-            contains: search,
-          },
-        },
+        { description: { contains: search } },
+        { referenceNumber: { contains: search } },
+        { category: { contains: search } },
       ],
     }),
 
     ...(dateFrom || dateTo
       ? {
           transactionDate: {
-            ...(dateFrom && {
-              gte: dateFrom,
-            }),
-
+            ...(dateFrom && { gte: dateFrom }),
             ...(dateTo && {
               lt: new Date(
                 Date.UTC(
@@ -191,10 +267,7 @@ export const getTransactionById = async (transactionId) => {
   });
 
   if (!transaction) {
-    throw createServiceError(
-      "Transaction not found.",
-      404
-    );
+    throw createServiceError("Transaction not found.", 404);
   }
 
   return formatTransaction(transaction);
@@ -208,13 +281,15 @@ export const updateTransaction = async (
   try {
     const transaction = await prisma.$transaction(
       async (tx) => {
-        // Check whether the transaction exists.
         const existingTransaction =
           await tx.transaction.findUnique({
             where: { transactionId },
             select: {
               transactionId: true,
               status: true,
+              supplierGstin: true,
+              supplierStateCode: true,
+              placeOfSupplyStateCode: true,
             },
           });
 
@@ -225,13 +300,30 @@ export const updateTransaction = async (
           );
         }
 
-        // Posted and void transactions cannot be edited.
         if (existingTransaction.status !== "DRAFT") {
           throw createServiceError(
             "Only draft transactions can be updated.",
             409
           );
         }
+
+        // Merge existing GST values with supplied updates.
+        const gstDetails = resolveGSTDetails({
+          supplierGstin:
+            updateData.supplierGstin !== undefined
+              ? updateData.supplierGstin
+              : existingTransaction.supplierGstin,
+
+          supplierStateCode:
+            updateData.supplierStateCode !== undefined
+              ? updateData.supplierStateCode
+              : existingTransaction.supplierStateCode,
+
+          placeOfSupplyStateCode:
+            updateData.placeOfSupplyStateCode !== undefined
+              ? updateData.placeOfSupplyStateCode
+              : existingTransaction.placeOfSupplyStateCode,
+        });
 
         const data = {
           ...(updateData.transactionType !== undefined && {
@@ -265,10 +357,11 @@ export const updateTransaction = async (
           ...(updateData.transactionDate !== undefined && {
             transactionDate: updateData.transactionDate,
           }),
+
+          // Always recalculate and persist GST details.
+          ...gstDetails,
         };
 
-        // Conditional update prevents editing if the
-        // transaction's status changes concurrently.
         const result = await tx.transaction.updateMany({
           where: {
             transactionId,
@@ -294,10 +387,7 @@ export const updateTransaction = async (
     return formatTransaction(transaction);
   } catch (error) {
     if (error.code === "P2025") {
-      throw createServiceError(
-        "Transaction not found.",
-        404
-      );
+      throw createServiceError("Transaction not found.", 404);
     }
 
     if (error.code === "P2003") {

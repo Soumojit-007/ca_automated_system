@@ -1,5 +1,6 @@
 
 import { prisma } from "../../config/database.js";
+import { calculateGST } from "../../integrations/gst/gst.service.js";
 
 // Fields returned by tax record queries.
 const taxRecordSelect = {
@@ -42,6 +43,8 @@ const formatTaxRecord = (record) => ({
 });
 
 // 1. Create a new tax record.
+
+// 1. Create a new tax record.
 export const createTaxRecord = async ({
   clientId,
   transactionId,
@@ -50,28 +53,110 @@ export const createTaxRecord = async ({
   taxPeriodStart,
   taxPeriodEnd,
   taxableAmount,
+  taxRate,
   cgstAmount = 0,
   sgstAmount = 0,
   igstAmount = 0,
   totalTaxAmount,
-  taxRate,
   referenceNumber,
   notes,
 }) => {
   try {
+    let linkedTransaction = null;
+
+    // Retrieve the transaction and its backend-derived GST classification.
+    if (transactionId !== undefined && transactionId !== null) {
+      linkedTransaction = await prisma.transaction.findFirst({
+        where: {
+          transactionId,
+          clientId,
+        },
+        select: {
+          transactionId: true,
+          clientId: true,
+          supplyType: true,
+        },
+      });
+
+      if (!linkedTransaction) {
+        throw createServiceError(
+          "Transaction does not exist or does not belong to this client.",
+          400
+        );
+      }
+    }
+
+    let calculatedTax = {
+      cgstAmount: String(cgstAmount),
+      sgstAmount: String(sgstAmount),
+      igstAmount: String(igstAmount),
+      totalTaxAmount:
+        totalTaxAmount !== undefined && totalTaxAmount !== null
+          ? String(totalTaxAmount)
+          : undefined,
+      taxRate: taxRate ?? null,
+    };
+
+    // Calculate GST using the transaction's saved supplyType.
+    if (taxType === "GST") {
+      if (!linkedTransaction) {
+        throw createServiceError(
+          "A linked accounting transaction is required for GST calculation.",
+          400
+        );
+      }
+
+      if (!linkedTransaction.supplyType) {
+        throw createServiceError(
+          "The linked transaction does not have a valid GST supply classification. Provide the supplier state and place of supply first.",
+          400
+        );
+      }
+
+      if (taxRate === undefined || taxRate === null) {
+        throw createServiceError(
+          "GST rate is required for GST calculations.",
+          400
+        );
+      }
+
+      const result = calculateGST({
+        taxableAmount,
+        gstRate: taxRate,
+        supplyType: linkedTransaction.supplyType,
+      });
+
+      calculatedTax = {
+        cgstAmount: result.cgstAmount,
+        sgstAmount: result.sgstAmount,
+        igstAmount: result.igstAmount,
+        totalTaxAmount: result.totalTaxAmount,
+        taxRate: result.gstRate,
+      };
+    } else {
+      if (totalTaxAmount === undefined || totalTaxAmount === null) {
+        throw createServiceError(
+          "Total tax amount is required.",
+          400
+        );
+      }
+    }
+
     const taxRecord = await prisma.taxRecord.create({
       data: {
         taxType,
-        taxPeriodStart,
-        taxPeriodEnd,
+        status: "CALCULATED",
+
+        taxPeriodStart: new Date(taxPeriodStart),
+        taxPeriodEnd: new Date(taxPeriodEnd),
 
         taxableAmount: String(taxableAmount),
-        cgstAmount: String(cgstAmount),
-        sgstAmount: String(sgstAmount),
-        igstAmount: String(igstAmount),
-        totalTaxAmount: String(totalTaxAmount),
+        cgstAmount: calculatedTax.cgstAmount,
+        sgstAmount: calculatedTax.sgstAmount,
+        igstAmount: calculatedTax.igstAmount,
+        totalTaxAmount: calculatedTax.totalTaxAmount,
+        taxRate: calculatedTax.taxRate,
 
-        taxRate: taxRate ?? null,
         referenceNumber: referenceNumber || null,
         notes: notes || null,
 
@@ -186,6 +271,8 @@ export const getTaxRecordById = async (taxRecordId) => {
 };
 
 // 4. Update an existing draft tax record.
+
+// 4. Update an existing draft tax record.
 export const updateTaxRecord = async (
   taxRecordId,
   updateData
@@ -196,9 +283,14 @@ export const updateTaxRecord = async (
         where: { taxRecordId },
         select: {
           taxRecordId: true,
+          clientId: true,
+          transactionId: true,
+          taxType: true,
           status: true,
           taxPeriodStart: true,
           taxPeriodEnd: true,
+          taxableAmount: true,
+          taxRate: true,
         },
       });
 
@@ -206,21 +298,18 @@ export const updateTaxRecord = async (
         throw createServiceError("Tax record not found.", 404);
       }
 
-      if (existingRecord.status !== "DRAFT") {
+      if (!["DRAFT", "CALCULATED"].includes(existingRecord.status)) {
         throw createServiceError(
-          "Only draft tax records can be updated.",
+          "Only draft or calculated tax records can be updated.",
           409
         );
       }
 
-      // Validate the complete date range, including unchanged dates.
       const effectiveStart =
-        updateData.taxPeriodStart ??
-        existingRecord.taxPeriodStart;
+        updateData.taxPeriodStart ?? existingRecord.taxPeriodStart;
 
       const effectiveEnd =
-        updateData.taxPeriodEnd ??
-        existingRecord.taxPeriodEnd;
+        updateData.taxPeriodEnd ?? existingRecord.taxPeriodEnd;
 
       if (effectiveStart > effectiveEnd) {
         throw createServiceError(
@@ -228,6 +317,15 @@ export const updateTaxRecord = async (
           400
         );
       }
+
+      const effectiveTaxType =
+        updateData.taxType ?? existingRecord.taxType;
+
+      const effectiveTaxableAmount =
+        updateData.taxableAmount ?? existingRecord.taxableAmount;
+
+      const effectiveTaxRate =
+        updateData.taxRate ?? existingRecord.taxRate;
 
       const data = {
         ...(updateData.taxType !== undefined && {
@@ -246,28 +344,6 @@ export const updateTaxRecord = async (
           taxableAmount: String(updateData.taxableAmount),
         }),
 
-        ...(updateData.cgstAmount !== undefined && {
-          cgstAmount: String(updateData.cgstAmount),
-        }),
-
-        ...(updateData.sgstAmount !== undefined && {
-          sgstAmount: String(updateData.sgstAmount),
-        }),
-
-        ...(updateData.igstAmount !== undefined && {
-          igstAmount: String(updateData.igstAmount),
-        }),
-
-        ...(updateData.totalTaxAmount !== undefined && {
-          totalTaxAmount: String(updateData.totalTaxAmount),
-        }),
-
-        ...(updateData.taxRate !== undefined && {
-          taxRate: updateData.taxRate === null
-            ? null
-            : String(updateData.taxRate),
-        }),
-
         ...(updateData.referenceNumber !== undefined && {
           referenceNumber: updateData.referenceNumber,
         }),
@@ -277,11 +353,83 @@ export const updateTaxRecord = async (
         }),
       };
 
-      // Update only if the record is still in DRAFT status.
+      if (effectiveTaxType === "GST") {
+        if (
+          effectiveTaxRate === undefined ||
+          effectiveTaxRate === null
+        ) {
+          throw createServiceError(
+            "GST rate is required for GST calculations.",
+            400
+          );
+        }
+
+        if (!existingRecord.transactionId) {
+          throw createServiceError(
+            "A linked accounting transaction is required for GST calculation.",
+            400
+          );
+        }
+
+        const transaction = await tx.transaction.findFirst({
+          where: {
+            transactionId: existingRecord.transactionId,
+            clientId: existingRecord.clientId,
+          },
+          select: {
+            supplyType: true,
+          },
+        });
+
+        if (!transaction || !transaction.supplyType) {
+          throw createServiceError(
+            "The linked transaction does not have a valid GST supply classification.",
+            400
+          );
+        }
+
+        const result = calculateGST({
+          taxableAmount: effectiveTaxableAmount.toString(),
+          gstRate: effectiveTaxRate.toString(),
+          supplyType: transaction.supplyType,
+        });
+
+        // GST amounts are always calculated by the backend.
+        data.cgstAmount = result.cgstAmount;
+        data.sgstAmount = result.sgstAmount;
+        data.igstAmount = result.igstAmount;
+        data.totalTaxAmount = result.totalTaxAmount;
+        data.taxRate = result.gstRate;
+      } else {
+        // Non-GST tax records retain their manually supplied amounts.
+        if (updateData.cgstAmount !== undefined) {
+          data.cgstAmount = String(updateData.cgstAmount);
+        }
+
+        if (updateData.sgstAmount !== undefined) {
+          data.sgstAmount = String(updateData.sgstAmount);
+        }
+
+        if (updateData.igstAmount !== undefined) {
+          data.igstAmount = String(updateData.igstAmount);
+        }
+
+        if (updateData.totalTaxAmount !== undefined) {
+          data.totalTaxAmount = String(updateData.totalTaxAmount);
+        }
+
+        if (updateData.taxRate !== undefined) {
+          data.taxRate =
+            updateData.taxRate === null
+              ? null
+              : String(updateData.taxRate);
+        }
+      }
+
       const result = await tx.taxRecord.updateMany({
         where: {
           taxRecordId,
-          status: "DRAFT",
+          status: ["DRAFT" , "CALCULATED"],
         },
         data,
       });

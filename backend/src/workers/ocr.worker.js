@@ -46,7 +46,10 @@ export const processOcrJob = async (job) => {
     }
 
     // Extract text from the document image.
-    const ocrResult = await extractTextFromImage(file.buffer);
+    const ocrResult = await extractTextFromImage({
+        buffer: file.buffer,
+        mimetype: mimeType,
+    });
 
     const result = {
       jobId,

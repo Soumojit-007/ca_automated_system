@@ -1,4 +1,3 @@
-
 import { prisma } from "../../config/database.js";
 
 // Fields that can safely be returned to the API.
@@ -22,6 +21,14 @@ const versionSelect = {
   versionNumber: true,
   mimeType: true,
   fileSize: true,
+  ocrStatus: true,
+  extractedText: true,
+  ocrConfidence: true,
+  hasOcrText: true,
+  characterCount: true,
+  wordCount: true,
+  ocrProcessedAt: true,
+  ocrError: true,
   changeNote: true,
   uploadedAt: true,
 };
@@ -76,6 +83,10 @@ export const createDocument = async ({
             mimeType,
             fileSize: BigInt(fileSize),
 
+            ocrStatus: ["image/jpeg", "image/png"].includes(mimeType)
+              ? "PENDING"
+              : "SKIPPED",
+
             uploader: {
               connect: { userId: uploadedBy },
             },
@@ -99,14 +110,14 @@ export const createDocument = async ({
     if (error.code === "P2003") {
       throw createServiceError(
         "The specified client or uploader does not exist.",
-        400
+        400,
       );
     }
 
     if (error.code === "P2002") {
       throw createServiceError(
         "A document version with this information already exists.",
-        409
+        409,
       );
     }
 
@@ -238,5 +249,77 @@ export const updateDocument = async (documentId, updateData) => {
     }
 
     throw error;
+  }
+};
+
+// 5. Save successfully extracted OCR results for a document version.
+export const saveOcrResult = async ({
+  versionId,
+  extractedText,
+  confidence,
+  hasText,
+  characterCount,
+  wordCount,
+  processedAt,
+}) => {
+  try {
+    return await prisma.documentVersion.update({
+      where: { versionId },
+
+      data: {
+        ocrStatus: "COMPLETED",
+        extractedText,
+        ocrConfidence: confidence,
+        hasOcrText: hasText,
+        characterCount,
+        wordCount,
+        ocrProcessedAt: processedAt ? new Date(processedAt) : new Date(),
+        ocrError: null,
+      },
+
+      select: {
+        versionId: true,
+        ocrStatus: true,
+        ocrConfidence: true,
+        hasOcrText: true,
+        characterCount: true,
+        wordCount: true,
+        ocrProcessedAt: true,
+      },
+    });
+  } catch (error) {
+    if (error.code === "P2025") {
+      throw createServiceError("Document version not found.", 404);
+    }
+
+    throw error;
+  }
+};
+
+// 6. Record an OCR processing failure.
+export const markOcrFailed = async ({ versionId, error }) => {
+  try {
+    return await prisma.documentVersion.update({
+      where: { versionId },
+
+      data: {
+        ocrStatus: "FAILED",
+        ocrError: error || "OCR processing failed.",
+        ocrProcessedAt: new Date(),
+      },
+
+      select: {
+        versionId: true,
+        ocrStatus: true,
+        ocrError: true,
+        ocrProcessedAt: true,
+      },
+    });
+  } catch (updateError) {
+    if (updateError.code === "P2025") {
+      throw createServiceError("Document version not found.", 404);
+    }
+
+    throw updateError;
   }
 };

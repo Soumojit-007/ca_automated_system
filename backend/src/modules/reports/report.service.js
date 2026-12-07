@@ -16,7 +16,8 @@ const reportSelect = {
   generatedAt: true,
   createdAt: true,
 };
-
+import {publishReportJob} from "../../queues/producers/report.producer.js";
+import logger from "../../utils/logger.js";
 // Create consistent service errors.
 const createServiceError = (message, statusCode) => {
   const error = new Error(message);
@@ -32,6 +33,7 @@ const formatReport = (report) => {
 };
 
 // 1. Create a financial report request.
+
 export const createReport = async ({
   clientId,
   generatedBy,
@@ -40,8 +42,11 @@ export const createReport = async ({
   periodEnd,
   fileFormat = "PDF",
 }) => {
+  let report;
+
   try {
-    const report = await prisma.financialReport.create({
+    // Step 1: Persist the report request.
+    report = await prisma.financialReport.create({
       data: {
         reportType,
         periodStart,
@@ -60,12 +65,59 @@ export const createReport = async ({
       select: reportSelect,
     });
 
+    // Step 2: Publish the background generation job.
+    const job = await publishReportJob({
+      reportId: report.reportId,
+      clientId,
+      reportType,
+      periodStart,
+      periodEnd,
+      fileFormat,
+      requestedBy: generatedBy,
+    });
+
+    logger.info("Financial report generation job submitted.", {
+      reportId: report.reportId,
+      jobId: job.jobId,
+    });
+
     return formatReport(report);
   } catch (error) {
     if (error.code === "P2003") {
       throw createServiceError(
         "The specified client or generator does not exist.",
         400
+      );
+    }
+
+    // If publishing fails, mark the persisted request as failed.
+    if (report) {
+      try {
+        await prisma.financialReport.updateMany({
+          where: {
+            reportId: report.reportId,
+            status: "GENERATING",
+          },
+          data: {
+            status: "FAILED",
+            failureReason: String(error.message).slice(0, 1000),
+          },
+        });
+      } catch (databaseError) {
+        logger.error("Failed to update report after queue submission error.", {
+          reportId: report.reportId,
+          error: databaseError.message,
+        });
+      }
+
+      logger.error("Financial report job submission failed.", {
+        reportId: report.reportId,
+        error: error.message,
+      });
+
+      throw createServiceError(
+        "Report request was saved, but its processing job could not be submitted.",
+        503
       );
     }
 
@@ -183,6 +235,97 @@ export const updateReport = async (reportId, updateData) => {
     if (result.count === 0) {
       throw createServiceError(
         "Report could not be updated because its status has changed.",
+        409
+      );
+    }
+
+    const updatedReport = await tx.financialReport.findUnique({
+      where: { reportId },
+      select: reportSelect,
+    });
+
+    return formatReport(updatedReport);
+  });
+};
+
+// 5. Update report status from the background worker.
+export const updateReportStatus = async (reportId, updateData) => {
+  const { status, storageKey, fileFormat, generatedAt, failureReason } =
+    updateData;
+
+  if (!["GENERATED", "FAILED"].includes(status)) {
+    throw createServiceError(
+      "Invalid report generation status.",
+      400
+    );
+  }
+
+  if (status === "GENERATED" && !storageKey) {
+    throw createServiceError(
+      "Storage key is required for a generated report.",
+      400
+    );
+  }
+
+  return prisma.$transaction(async (tx) => {
+    const existingReport = await tx.financialReport.findUnique({
+      where: { reportId },
+      select: reportSelect,
+    });
+
+    if (!existingReport) {
+      throw createServiceError(
+        "Financial report not found.",
+        404
+      );
+    }
+
+    // Make repeated status updates safe.
+    if (existingReport.status === status) {
+      if (
+        status === "GENERATED" &&
+        existingReport.storageKey !== storageKey
+      ) {
+        throw createServiceError(
+          "Report has already been generated with a different storage key.",
+          409
+        );
+      }
+
+      return formatReport(existingReport);
+    }
+
+    if (existingReport.status !== "GENERATING") {
+      throw createServiceError(
+        "Report status cannot be changed from its current state.",
+        409
+      );
+    }
+
+    const result = await tx.financialReport.updateMany({
+      where: {
+        reportId,
+        status: "GENERATING",
+      },
+      data: {
+        status,
+        ...(status === "GENERATED" && {
+          storageKey,
+          fileFormat,
+          generatedAt: generatedAt ?? new Date(),
+          failureReason: null,
+        }),
+        ...(status === "FAILED" && {
+          failureReason: failureReason
+            ? String(failureReason).slice(0, 1000)
+            : "Report generation failed.",
+        }),
+      },
+    });
+
+    if (result.count === 0) {
+      throw createServiceError(
+        "Report status changed during processing.",
         409
       );
     }

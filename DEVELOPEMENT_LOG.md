@@ -341,3 +341,77 @@ The following activities remain for the integration and testing phase:
 **Status:** Backend business modules, shared utilities, storage services, initial integrations, RabbitMQ producers, consumers and workers prepared.
 
 **Note:** These files have been prepared but have not yet been fully integrated or tested. Integration, database operations and end-to-end verification are planned for a subsequent development phase.
+
+## Integration Update – OCR & Financial Reports
+**Date:** 07 December 2026
+
+### 1. OCR Integration
+**Status: Code Integration Completed**
+
+Implemented the OCR processing pipeline:
+
+Document Upload → OCR Producer → RabbitMQ Queue → OCR Consumer → OCR Worker → Document Service → Database
+
+Completed components:
+- OCR job publishing through RabbitMQ.
+- OCR consumer for processing queued jobs.
+- Tesseract-based text extraction for JPEG and PNG images.
+- OCR worker integration with the document service.
+- Persistence of extracted text and OCR metadata.
+- OCR processing status management (`PENDING`, `COMPLETED`, `FAILED`, `SKIPPED`).
+- Error handling for failed OCR processing.
+- Unsupported file types are skipped instead of being queued.
+
+**Pending verification:**
+- End-to-end OCR processing.
+- Database persistence verification.
+- Failure-handling verification.
+
+### 2. Financial Reports Integration
+**Status: Code Integration Completed**
+
+Implemented the financial report processing pipeline:
+
+Report Request → Report Producer → RabbitMQ Queue → Report Consumer → Report Worker → Report Generator → File Storage → Database Status Update
+
+Completed components:
+- Report job producer with request validation.
+- Durable RabbitMQ report queue.
+- Report consumer with message acknowledgement handling.
+- Report worker for coordinating report generation and storage.
+- Report generator for producing financial reports.
+- Generated report storage through the file storage service.
+- Report status updates (`GENERATING`, `GENERATED`, `FAILED`).
+- Error handling for report generation and storage failures.
+
+**Currently supported report types:**
+- Profit and Loss Statement.
+- Cash Flow Statement.
+- General Ledger (transaction register).
+
+**Pending implementation:**
+- Balance Sheet – requires appropriate ledger and account balance data.
+- Trial Balance – requires debit and credit ledger data.
+
+**Pending verification:**
+- End-to-end report generation.
+- Generated file validation.
+- File storage and retrieval.
+- Database status update verification.
+
+### 3. Integration Progress
+
+| No. | Integration | Status |
+|---|---|---|
+| 1 | OCR | Code Integration Completed |
+| 2 | Financial Reports | Code Integration Completed |
+| 3 | Notifications | Pending |
+| 4 | Queue Reliability | Pending |
+| 5 | Server Lifecycle | Pending |
+
+### 4. Deferred Activities
+- End-to-end testing will be performed after all integrations are completed.
+- Database migrations and final schema verification remain deferred.
+- Queue reliability and server lifecycle integration will be addressed in their respective phases.
+
+**Note:** OCR and Financial Reports are marked complete at the code-integration level. End-to-end verification is still pending.

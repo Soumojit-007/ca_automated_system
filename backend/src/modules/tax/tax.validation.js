@@ -26,12 +26,12 @@ const taxAmountSchema = z.coerce
   .min(0)
   .max(MAX_TAX_AMOUNT);
 
-// Decimal(5, 2) supports up to 999.99.
+// GST rate: 0–100%.
 const taxRateSchema = z.coerce
   .number()
   .finite()
   .min(0)
-  .max(999.99);
+  .max(100, "Tax rate cannot exceed 100%.");
 
 // Validate a positive integer ID.
 const positiveIdSchema = z.coerce
@@ -56,13 +56,15 @@ export const createTaxRecordSchema = z.object({
 
   taxableAmount: taxAmountSchema,
 
+  // Accepted for non-GST tax records.
+  // GST components are calculated by the backend.
   cgstAmount: taxAmountSchema.optional(),
 
   sgstAmount: taxAmountSchema.optional(),
 
   igstAmount: taxAmountSchema.optional(),
 
-  totalTaxAmount: taxAmountSchema,
+  totalTaxAmount: taxAmountSchema.optional(),
 
   taxRate: taxRateSchema
     .nullable()
@@ -77,13 +79,45 @@ export const createTaxRecordSchema = z.object({
     .trim()
     .max(5000)
     .optional(),
-}).refine(
-  (data) => data.taxPeriodStart <= data.taxPeriodEnd,
-  {
-    message: "Tax period start must be before or equal to tax period end.",
-    path: ["taxPeriodEnd"],
+})
+.superRefine((data, ctx) => {
+  if (data.taxType === "GST") {
+    if (!data.transactionId) {
+      ctx.addIssue({
+        code: "custom",
+        message: "A linked transaction is required for GST records.",
+        path: ["transactionId"],
+      });
+    }
+
+    if (data.taxRate === undefined || data.taxRate === null) {
+      ctx.addIssue({
+        code: "custom",
+        message: "GST rate is required.",
+        path: ["taxRate"],
+      });
+    }
   }
-);
+
+  if (
+    data.taxType !== "GST" &&
+    data.totalTaxAmount === undefined
+  ) {
+    ctx.addIssue({
+      code: "custom",
+      message: "Total tax amount is required.",
+      path: ["totalTaxAmount"],
+    });
+  }
+
+  if (data.taxPeriodStart > data.taxPeriodEnd) {
+    ctx.addIssue({
+      code: "custom",
+      message: "Tax period start must be before or equal to tax period end.",
+      path: ["taxPeriodEnd"],
+    });
+  }
+});
 
 // 2. Update an existing tax record.
 export const updateTaxRecordSchema = z.object({
@@ -95,12 +129,7 @@ export const updateTaxRecordSchema = z.object({
 
   taxableAmount: taxAmountSchema.optional(),
 
-  cgstAmount: taxAmountSchema.optional(),
-
-  sgstAmount: taxAmountSchema.optional(),
-
-  igstAmount: taxAmountSchema.optional(),
-
+  // GST components are recalculated by the backend.
   totalTaxAmount: taxAmountSchema.optional(),
 
   taxRate: taxRateSchema

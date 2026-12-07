@@ -145,6 +145,22 @@ enum ApprovalStatus {
   @@map("approval_status")
 }
 
+
+enum GSTSupplyType {
+  INTRA_STATE
+  INTER_STATE
+
+  @@map("gst_supply_type")
+}
+enum OCRStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  SKIPPED
+
+  @@map("ocr_status")
+}
+
 model User {
   userId       Int      @id @default(autoincrement()) @map("user_id")
   name         String   @db.VarChar(100)
@@ -291,6 +307,15 @@ model DocumentVersion {
   @@unique([documentId, versionNumber])
   @@index([uploadedBy])
   @@map("DOCUMENT_VERSIONS")
+  // OCR extraction results.
+  ocrStatus       OCRStatus @default(PENDING) @map("ocr_status")
+  extractedText   String?   @map("extracted_text") @db.LongText
+  ocrConfidence   Float?    @map("ocr_confidence")
+  hasOcrText      Boolean?  @map("has_ocr_text")
+  characterCount  Int?      @map("character_count")
+  wordCount       Int?      @map("word_count")
+  ocrProcessedAt  DateTime? @map("ocr_processed_at")
+  ocrError        String?   @map("ocr_error") @db.Text
 }
 
 model Transaction {
@@ -301,6 +326,15 @@ model Transaction {
 
   transactionType TransactionType   @map("transaction_type")
   status          TransactionStatus @default(DRAFT)
+
+  // GST supplier and place-of-supply information.
+  supplierGstin          String?        @map("supplier_gstin") @db.VarChar(15)
+  supplierStateCode      String?        @map("supplier_state_code") @db.Char(2)
+  placeOfSupplyStateCode String?        @map("place_of_supply_state_code") @db.Char(2)
+
+  // Determined by backend GST business rules.
+  supplyType GSTSupplyType? @map("supply_type")
+
 
   referenceNumber String? @map("reference_number") @db.VarChar(100)
   description     String  @db.Text

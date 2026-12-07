@@ -15,6 +15,7 @@ const transactionStatusSchema = z.enum([
   "VOID",
 ]);
 
+import {validateGSTIN} from "../../integrations/gst/gst.service.js";
 // Maximum value for Decimal(15, 2).
 const MAX_TRANSACTION_AMOUNT = 9999999999999.99;
 
@@ -27,6 +28,18 @@ const amountSchema = z.coerce
     MAX_TRANSACTION_AMOUNT,
     "Amount exceeds the maximum permitted value."
   );
+const supplierGstinSchema = z
+  .string()
+  .trim()
+  .transform((value) => value.toUpperCase())
+  .refine((value) => validateGSTIN(value).valid, {
+    message: "Invalid supplier GSTIN format or state code.",
+});
+
+const stateCodeSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{2}$/, "State code must contain exactly 2 digits.");
 
 // Validate transaction creation.
 export const createTransactionSchema = z.object({
@@ -66,6 +79,9 @@ export const createTransactionSchema = z.object({
     .length(3, "Currency must contain exactly 3 characters.")
     .transform((value) => value.toUpperCase())
     .optional(),
+    supplierGstin: supplierGstinSchema.optional(),
+    supplierStateCode: stateCodeSchema.optional(),
+    placeOfSupplyStateCode: stateCodeSchema.optional(),
 
   transactionDate: z.coerce
     .date()
@@ -110,6 +126,10 @@ export const updateTransactionSchema = z.object({
     .length(3)
     .transform((value) => value.toUpperCase())
     .optional(),
+
+    supplierGstin: supplierGstinSchema.nullable().optional(),
+    supplierStateCode: stateCodeSchema.nullable().optional(),
+    placeOfSupplyStateCode: stateCodeSchema.nullable().optional(),
 
   transactionDate: z.coerce.date().optional(),
 }).refine(

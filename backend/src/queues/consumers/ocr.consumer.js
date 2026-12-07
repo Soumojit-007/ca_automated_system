@@ -1,6 +1,12 @@
 
 import { getRabbitMQChannel } from "../../config/rabbitmq.js";
 import { OCR_QUEUE } from "../producers/ocr.producer.js";
+
+import {
+  saveOcrResult,
+  markOcrFailed,
+} from "../../modules/documents/document.service.js";
+
 import logger from "../../utils/logger.js";
 
 // Validate the incoming OCR job.
@@ -53,23 +59,61 @@ export const startOcrConsumer = async ({
         logger.info("Processing OCR job", {
           jobId: job.jobId,
           documentId: job.documentId,
+          versionId: job.versionId,
         });
 
-        await processOcrJob(job);
+        // Extract text from the stored document.
+        const ocrResult = await processOcrJob(job);
+
+        // Persist OCR output before acknowledging the job.
+        await saveOcrResult({
+          versionId: job.versionId,
+          extractedText: ocrResult.extractedText,
+          confidence: ocrResult.confidence,
+          hasText: ocrResult.hasText,
+          characterCount: ocrResult.extractedText.length,
+          wordCount: ocrResult.wordCount,
+          processedAt: ocrResult.processedAt,
+        });
 
         channel.ack(message);
 
         logger.info("OCR job completed", {
           jobId: job.jobId,
           documentId: job.documentId,
+          versionId: job.versionId,
+          wordCount: ocrResult.wordCount,
+          confidence: ocrResult.confidence,
         });
       } catch (error) {
         logger.error("OCR job processing failed", {
           jobId: job?.jobId ?? message.properties.messageId,
+          documentId: job?.documentId,
+          versionId: job?.versionId,
           error: error.message,
         });
 
-        // Do not endlessly requeue failed messages.
+        // Record the failure when a valid version ID is available.
+        if (
+          job &&
+          validateOcrJob(job) &&
+          Number.isInteger(job.versionId)
+        ) {
+          try {
+            await markOcrFailed({
+              versionId: job.versionId,
+              error: error.message,
+            });
+          } catch (persistenceError) {
+            logger.error("Failed to persist OCR failure status", {
+              jobId: job.jobId,
+              versionId: job.versionId,
+              error: persistenceError.message,
+            });
+          }
+        }
+
+        // Failed messages are not requeued by the current policy.
         channel.nack(message, false, false);
       }
     },

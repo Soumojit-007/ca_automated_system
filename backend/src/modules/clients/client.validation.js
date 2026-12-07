@@ -1,5 +1,26 @@
 
 import { z } from "zod";
+import { validateGSTIN } from "../../integrations/gst/gst.service.js";
+
+// ==========================================
+// SHARED GSTIN VALIDATION
+// ==========================================
+
+const gstinSchema = z.preprocess(
+  (value) => {
+    if (typeof value === "string") {
+      const trimmed = value.trim();
+      return trimmed === "" ? null : trimmed.toUpperCase();
+    }
+
+    return value;
+  },
+  z.string()
+    .refine((value) => validateGSTIN(value).valid, {
+      message: "Invalid GSTIN format or state code.",
+    })
+    .nullable()
+);
 
 // ==========================================
 // CREATE CLIENT VALIDATION
@@ -26,13 +47,7 @@ export const createClientSchema = z.object({
     .optional()
     .or(z.literal("")),
 
-  gstin: z
-    .string()
-    .trim()
-    .length(15, "GSTIN must contain exactly 15 characters.")
-    .transform((value) => value.toUpperCase())
-    .optional()
-    .or(z.literal("")),
+  gstin: gstinSchema.optional(),
 
   contact: z
     .string()
@@ -69,11 +84,7 @@ export const updateClientSchema = z
       .nullable()
       .optional(),
 
-    gstin: z
-      .string()
-      .trim()
-      .length(15)
-      .transform((value) => value.toUpperCase())
+    gstin: gstinSchema
       .nullable()
       .optional(),
 
@@ -124,3 +135,4 @@ export const clientQuerySchema = z.object({
     .max(100)
     .default(10),
 });
+

@@ -6,8 +6,15 @@ import {
   updateDocument,
 } from "./document.service.js";
 
+import { storeUploadedFile, removeStoredFile } from "../../storage/file.service.js";
+import { publishOcrJob } from "../../queues/producers/ocr.producer.js";
+import logger from "../../utils/logger.js";
+
 // 1. Upload and create a document.
 export const create = async (req, res, next) => {
+  let storedFile = null;
+  let databaseSaved = false;
+
   try {
     if (!req.file) {
       const error = new Error("Please upload a document file.");
@@ -15,35 +22,82 @@ export const create = async (req, res, next) => {
       throw error;
     }
 
-    // The storage layer will attach this after saving the file.
-    const storageKey = req.file.storageKey;
+    // Validate and physically store the uploaded file.
+    storedFile = await storeUploadedFile(req.file);
 
-    if (!storageKey) {
-      const error = new Error(
-        "File storage has not generated a storage key."
-      );
-      error.statusCode = 500;
-      throw error;
-    }
-
+    // Save document metadata and its initial version.
     const document = await createDocument({
       ...req.body,
-
-      // Never trust uploader identity from the frontend.
       uploadedBy: req.user.userId,
-
-      // File information comes from the uploaded file.
-      storageKey,
-      mimeType: req.file.mimetype,
-      fileSize: req.file.size,
+      storageKey: storedFile.storageKey,
+      mimeType: storedFile.mimeType,
+      fileSize: storedFile.fileSize,
     });
+
+    databaseSaved = true;
+
+    // Publish OCR job after successful database persistence.
+    let ocrQueued = false;
+    try {
+  const initialVersion = document.versions?.[0];
+
+  if (!initialVersion?.versionId) {
+    throw new Error(
+      "Initial document version ID was not returned."
+    );
+  }
+
+  if (initialVersion.ocrStatus === "PENDING") {
+    const result = await publishOcrJob({
+      documentId: document.documentId,
+      versionId: initialVersion.versionId,
+      storageKey: storedFile.storageKey,
+      mimeType: storedFile.mimeType,
+    });
+
+    ocrQueued = result.published;
+
+    if (!ocrQueued) {
+      logger.warn("OCR job encountered publisher backpressure.", {
+        documentId: document.documentId,
+        jobId: result.jobId,
+      });
+    }
+  } else {
+    logger.info("OCR skipped for unsupported document type.", {
+      documentId: document.documentId,
+      versionId: initialVersion.versionId,
+      mimeType: storedFile.mimeType,
+    });
+  }
+} catch (error) {
+  logger.error("Failed to publish document OCR job.", {
+    documentId: document.documentId,
+    error: error.message,
+  });
+}
 
     return res.status(201).json({
       success: true,
       message: "Document uploaded successfully.",
       data: document,
+      processing: {
+        ocrQueued,
+      },
     });
   } catch (error) {
+    // If database persistence failed, remove the orphaned file.
+    if (storedFile && !databaseSaved) {
+      try {
+        await removeStoredFile(storedFile.storageKey);
+      } catch (cleanupError) {
+        logger.error("Failed to clean up uploaded file.", {
+          storageKey: storedFile.storageKey,
+          error: cleanupError.message,
+        });
+      }
+    }
+
     next(error);
   }
 };

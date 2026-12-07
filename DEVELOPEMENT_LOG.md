@@ -342,7 +342,8 @@ The following activities remain for the integration and testing phase:
 
 **Note:** These files have been prepared but have not yet been fully integrated or tested. Integration, database operations and end-to-end verification are planned for a subsequent development phase.
 
-## Integration Update – OCR & Financial Reports
+# Integration Update – OCR, Financial Reports, Notifications & Server Lifecycle
+
 **Date:** 07 December 2026
 
 ### 1. OCR Integration
@@ -399,19 +400,101 @@ Completed components:
 - File storage and retrieval.
 - Database status update verification.
 
-### 3. Integration Progress
+### 3. Notifications Integration
+**Status: Core Code Integration Completed**
+
+Implemented the notification processing pipeline:
+
+Notification Request → Notification Producer → Database Record → RabbitMQ Queue → Notification Consumer → Notification Worker → Email/SMS Service → Database Status Update
+
+Completed components:
+- Notification database model and service methods.
+- Notification producer integration with database persistence.
+- RabbitMQ notification consumer.
+- Notification payload validation.
+- Notification worker for processing delivery jobs.
+- Email service integration.
+- SMS service integration through a provider adapter interface.
+- Notification delivery status updates (`PENDING`, `PROCESSING`, `SENT`, `FAILED`).
+- Error handling for failed notification delivery.
+- Notification processor connecting the worker with email and SMS services.
+
+**Supported notification channels:**
+- EMAIL.
+- SMS.
+
+**Supported notification types:**
+- OTP.
+- FILING_APPROVED.
+- FILING_REJECTED.
+- FILING_REMINDER.
+- DOCUMENT_UPLOADED.
+- REPORT_GENERATED.
+- GENERAL.
+
+**Pending implementation:**
+- Notification retrieval API, controller and routes.
+- Actual email and SMS provider configuration during application startup.
+- Queue retry and duplicate-delivery handling.
+
+**Pending verification:**
+- End-to-end email delivery.
+- End-to-end SMS delivery.
+- Notification database persistence.
+- Notification status transition verification.
+- Failure-handling verification.
+
+### 4. Server Lifecycle Integration
+**Status: Consumer Lifecycle Code Wiring Completed**
+
+Integrated background consumer startup and graceful shutdown into `server.js`.
+
+**Infrastructure initialization:**
+- MySQL through Prisma.
+- Redis.
+- RabbitMQ.
+- File storage.
+
+**Background consumer startup:**
+- OCR consumer.
+- Notification consumer.
+- Financial report consumer.
+
+**Graceful shutdown:**
+- Stop accepting new HTTP requests.
+- Stop OCR consumer.
+- Stop notification consumer.
+- Stop report consumer.
+- Terminate the Tesseract OCR worker.
+- Disconnect RabbitMQ.
+- Disconnect Redis.
+- Disconnect MySQL.
+
+Added startup error handling, shutdown cleanup handling, and operating-system signal handling (`SIGINT`, `SIGTERM`).
+
+**Pending verification:**
+- Verify startup of all consumers.
+- Verify graceful shutdown.
+- Verify cleanup after startup failures.
+- Verify background consumer behavior during infrastructure disconnection.
+
+### 5. Integration Progress
 
 | No. | Integration | Status |
 |---|---|---|
 | 1 | OCR | Code Integration Completed |
 | 2 | Financial Reports | Code Integration Completed |
-| 3 | Notifications | Pending |
-| 4 | Queue Reliability | Pending |
-| 5 | Server Lifecycle | Pending |
+| 3 | Notifications – Core Processing | Code Integration Completed |
+| 4 | Notification API and Provider Configuration | Pending |
+| 5 | Server Lifecycle | Code Wiring Completed |
+| 6 | Queue Reliability | Pending |
 
-### 4. Deferred Activities
+### 6. Deferred Activities
+
 - End-to-end testing will be performed after all integrations are completed.
 - Database migrations and final schema verification remain deferred.
-- Queue reliability and server lifecycle integration will be addressed in their respective phases.
+- Notification API and provider configuration will be completed.
+- Queue reliability improvements will be addressed, including publisher confirms, retry handling, dead-letter queues and idempotency.
+- Final consolidated integration review will be performed before migrations and testing.
 
-**Note:** OCR and Financial Reports are marked complete at the code-integration level. End-to-end verification is still pending.
+**Note:** OCR, Financial Reports and core Notifications are marked complete at the code-integration level. Server lifecycle wiring has been completed for the OCR, Notification and Report consumers. End-to-end verification, provider configuration and remaining queue reliability work are still pending.

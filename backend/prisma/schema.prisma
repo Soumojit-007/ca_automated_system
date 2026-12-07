@@ -160,7 +160,14 @@ enum OCRStatus {
 
   @@map("ocr_status")
 }
+enum NotificationStatus {
+  PENDING
+  PROCESSING
+  SENT
+  FAILED
 
+  @@map("notification_status")
+}
 model User {
   userId       Int      @id @default(autoincrement()) @map("user_id")
   name         String   @db.VarChar(100)
@@ -638,4 +645,32 @@ model AuditLog {
   @@index([action, createdAt])
   @@index([createdAt])
   @@map("AUDIT_LOGS")
+}
+
+
+model Notification {
+  notificationId    String             @id @default(uuid()) @map("notification_id") @db.Char(36)
+  jobId             String             @unique @map("job_id") @db.VarChar(100)
+
+  channel           String             @db.VarChar(20)
+  recipient         String             @db.VarChar(255)
+  subject           String?            @db.VarChar(500)
+  message           String             @db.Text
+  notificationType  String             @map("notification_type") @db.VarChar(50)
+
+  status            NotificationStatus @default(PENDING)
+  providerMessageId String?            @map("provider_message_id") @db.VarChar(255)
+  failureReason     String?            @map("failure_reason") @db.Text
+
+  metadata          Json?
+
+  sentAt            DateTime?          @map("sent_at")
+  createdAt         DateTime           @default(now()) @map("created_at")
+  updatedAt         DateTime           @updatedAt @map("updated_at")
+
+  @@index([recipient])
+  @@index([status])
+  @@index([notificationType])
+  @@index([createdAt])
+  @@map("notifications")
 }

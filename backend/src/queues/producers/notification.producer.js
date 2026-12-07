@@ -4,6 +4,11 @@ import { randomUUID } from "node:crypto";
 import { getRabbitMQChannel } from "../../config/rabbitmq.js";
 import logger from "../../utils/logger.js";
 
+import {
+  createNotificationRecord,
+  markNotificationFailed,
+} from "../../modules/notifications/notification.service.js";
+
 export const NOTIFICATION_QUEUE = "notifications";
 
 const ALLOWED_CHANNELS = ["EMAIL", "SMS"];
@@ -31,17 +36,11 @@ export const publishNotificationJob = async ({
     throw new Error("Unsupported notification channel.");
   }
 
-  if (
-    typeof recipient !== "string" ||
-    !recipient.trim()
-  ) {
+  if (typeof recipient !== "string" || !recipient.trim()) {
     throw new Error("A valid notification recipient is required.");
   }
 
-  if (
-    typeof message !== "string" ||
-    !message.trim()
-  ) {
+  if (typeof message !== "string" || !message.trim()) {
     throw new Error("Notification message cannot be empty.");
   }
 
@@ -64,12 +63,6 @@ export const publishNotificationJob = async ({
     throw new Error("Notification metadata must be an object.");
   }
 
-  const channel = getRabbitMQChannel();
-
-  await channel.assertQueue(NOTIFICATION_QUEUE, {
-    durable: true,
-  });
-
   const jobId = randomUUID();
 
   const payload = {
@@ -83,35 +76,62 @@ export const publishNotificationJob = async ({
     createdAt: new Date().toISOString(),
   };
 
-  const published = channel.sendToQueue(
-    NOTIFICATION_QUEUE,
-    Buffer.from(JSON.stringify(payload)),
-    {
-      persistent: true,
-      contentType: "application/json",
-      messageId: jobId,
-      timestamp: Date.now(),
-      type: "NOTIFICATION",
-    }
-  );
+  // Persist the notification before publishing the job.
+  await createNotificationRecord(payload);
 
-  if (!published) {
-    logger.warn("RabbitMQ channel is applying backpressure", {
-      queue: NOTIFICATION_QUEUE,
-      jobId,
+  try {
+    const channel = getRabbitMQChannel();
+
+    await channel.assertQueue(NOTIFICATION_QUEUE, {
+      durable: true,
     });
+
+    const published = channel.sendToQueue(
+      NOTIFICATION_QUEUE,
+      Buffer.from(JSON.stringify(payload)),
+      {
+        persistent: true,
+        contentType: "application/json",
+        messageId: jobId,
+        timestamp: Date.now(),
+        type: "NOTIFICATION",
+      }
+    );
+
+    if (!published) {
+      logger.warn("RabbitMQ channel is applying backpressure", {
+        queue: NOTIFICATION_QUEUE,
+        jobId,
+      });
+    }
+
+    logger.info("Notification job published", {
+      jobId,
+      channel: notificationChannel,
+      notificationType,
+      queue: NOTIFICATION_QUEUE,
+    });
+
+    return {
+      jobId,
+      queue: NOTIFICATION_QUEUE,
+      published,
+    };
+  } catch (error) {
+    try {
+      await markNotificationFailed(jobId, error.message);
+    } catch (databaseError) {
+      logger.error("Failed to update notification after publish error", {
+        jobId,
+        error: databaseError.message,
+      });
+    }
+
+    logger.error("Notification publishing failed", {
+      jobId,
+      error: error.message,
+    });
+
+    throw error;
   }
-
-  logger.info("Notification job published", {
-    jobId,
-    channel: notificationChannel,
-    notificationType,
-    queue: NOTIFICATION_QUEUE,
-  });
-
-  return {
-    jobId,
-    queue: NOTIFICATION_QUEUE,
-    published,
-  };
 };

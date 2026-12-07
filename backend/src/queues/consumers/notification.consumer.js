@@ -2,7 +2,7 @@
 import { getRabbitMQChannel } from "../../config/rabbitmq.js";
 import { NOTIFICATION_QUEUE } from "../producers/notification.producer.js";
 import logger from "../../utils/logger.js";
-
+import {markNotificationProcessing} from "../../modules/notifications/notification.service.js";
 const ALLOWED_CHANNELS = ["EMAIL", "SMS"];
 
 const ALLOWED_NOTIFICATION_TYPES = [
@@ -65,7 +65,14 @@ export const startNotificationConsumer = async ({
         if (!validateNotificationJob(job)) {
           throw new Error("Invalid notification job payload.");
         }
-
+        const processing = await markNotificationProcessing(job.jobId);
+        if(!processing){
+            logger.warn("Notification job is not in PENDING state, skipping the duplicate job" ,{
+                jobId: job.jobId,
+            });
+            channel.ack(message);
+            return;
+        }
         logger.info("Processing notification job", {
           jobId: job.jobId,
           channel: job.channel,

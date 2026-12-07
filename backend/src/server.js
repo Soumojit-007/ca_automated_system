@@ -1,30 +1,23 @@
-
 import app from "./app.js";
 
 import environment from "./config/environment.js";
 import logger from "./utils/logger.js";
 
-import {
-  connectDatabase,
-  disconnectDatabase,
-} from "./config/database.js";
+import { connectDatabase, disconnectDatabase } from "./config/database.js";
 
-import {
-  connectRedis,
-  disconnectRedis,
-} from "./config/redis.js";
+import { connectRedis, disconnectRedis } from "./config/redis.js";
 
-import {
-  connectRabbitMQ,
-  disconnectRabbitMQ,
-} from "./config/rabbitmq.js";
+import { connectRabbitMQ, disconnectRabbitMQ } from "./config/rabbitmq.js";
 
 import { initializeStorage } from "./config/storage.js";
 
 import { startOcrConsumer } from "./queues/consumers/ocr.consumer.js";
 import { processOcrJob } from "./workers/ocr.worker.js";
 import { terminateOCRWorker } from "./modules/documents/document.ocr.js";
-
+import { startNotificationConsumer } from "./queues/consumers/notification.consumer.js";
+import { processNotificationJob } from "./modules/notifications/notification.processor.js";
+import { startReportConsumer } from "./queues/consumers/report.consumer.js";
+import { processReportJob } from "./modules/reports/report.processor.js";
 let server;
 
 let databaseConnected = false;
@@ -32,9 +25,9 @@ let redisConnected = false;
 let rabbitMQConnected = false;
 
 let ocrConsumer = null;
-
+let notificationConsumer = null;
 let isShuttingDown = false;
-
+let reportConsumer = null;
 // Start the HTTP server.
 const startHttpServer = () => {
   return new Promise((resolve, reject) => {
@@ -87,6 +80,15 @@ const startServer = async () => {
       processOcrJob,
       prefetch: 1,
     });
+
+    notificationConsumer = await startNotificationConsumer({
+      processNotificationJob,
+      prefetch: 1,
+    });
+    reportConsumer = await startReportConsumer({
+        processReportJob,
+        prefetch:1
+    })
 
     // 6. Start the HTTP server.
     server = await startHttpServer();
@@ -143,6 +145,19 @@ const shutdownServer = async (signal = "MANUAL") => {
     });
   }
 
+  if (notificationConsumer) {
+    await runShutdownStep("Notification consumer shutdown", async () => {
+      await notificationConsumer.stop();
+      notificationConsumer = null;
+    });
+  }
+
+  if(reportConsumer){
+    await runShutdownStep("Report consumer shutdown" ,async() =>{
+        await reportConsumer.stop();
+        reportConsumer = null
+    })
+  }
   // 3. Terminate the Tesseract worker.
   await runShutdownStep("OCR engine shutdown", terminateOCRWorker);
 
@@ -185,10 +200,7 @@ process.on("SIGTERM", () => {
 // Handle unexpected application errors.
 process.on("unhandledRejection", (reason) => {
   logger.error("Unhandled promise rejection", {
-    error:
-      reason instanceof Error
-        ? reason.message
-        : String(reason),
+    error: reason instanceof Error ? reason.message : String(reason),
   });
 
   void shutdownServer("UNHANDLED_REJECTION");
